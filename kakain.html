@@ -16,6 +16,7 @@
             60% { content: '...'; }
             80%, 100% { content: ''; }
         }
+        textarea { resize: none; }
     </style>
 </head>
 <body class="bg-slate-50 min-h-screen p-4 md:p-8">
@@ -27,7 +28,7 @@
         </header>
 
         <div id="quiz-container" class="space-y-6">
-            <!-- Sorular Buraya Gelecek -->
+            <!-- Sorular buraya dinamik dolacaq -->
         </div>
 
         <div class="mt-10 p-6 bg-indigo-100 rounded-2xl border-2 border-indigo-200 text-center">
@@ -37,7 +38,8 @@
     </div>
 
     <script>
-        const apiKey = "AIzaSyBlKMXFqBUEgZ8Yfs3Nz3c-PLSCikj1TK4"; // API Key ortamdan alınacak
+        // БУДЬ ОСТОРОЖЕН: Не выкладывай ключ в открытый доступ (например, на GitHub)
+        const apiKey = "AIzaSyBlKMXFqBUEgZ8Yfs3Nz3c-PLSCikj1TK4"; 
 
         const questions = [
             { id: 1, text: "HTML-də 2 sətir və 2 sütundan ibarət, başlıqları 'ID' və 'Ad' olan bir cədvəl kodu yazın." },
@@ -53,7 +55,7 @@
             const container = document.getElementById('quiz-container');
             questions.forEach(q => {
                 const card = document.createElement('div');
-                card.className = "bg-white p-6 rounded-xl shadow-sm border border-slate-200";
+                card.className = "bg-white p-6 rounded-xl shadow-sm border border-slate-200 transition-all";
                 card.innerHTML = `
                     <div class="flex justify-between items-start mb-4">
                         <h3 class="font-bold text-lg text-slate-800">Sual ${q.id}</h3>
@@ -64,33 +66,44 @@
                     <button onclick="evaluateAnswer(${q.id})" id="btn-${q.id}" class="bg-indigo-600 text-white px-6 py-2 rounded-lg hover:bg-indigo-700 transition-colors flex items-center gap-2">
                         <span>Yoxla (AI)</span>
                     </button>
-                    <div id="feedback-${q.id}" class="mt-4 p-4 rounded-lg hidden text-sm"></div>
+                    <div id="feedback-${q.id}" class="mt-4 p-4 rounded-lg hidden text-sm leading-relaxed border"></div>
                 `;
                 container.appendChild(card);
             });
         }
 
         async function callGemini(prompt) {
+            // Исправленный URL с актуальной моделью gemini-1.5-flash
             const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`;
+            
             const payload = {
                 contents: [{ parts: [{ text: prompt }] }],
-                generationConfig: { responseMimeType: "application/json", responseSchema: {
-                    type: "OBJECT",
-                    properties: {
-                        score: { type: "number" },
-                        feedback: { type: "string" }
-                    }
-                }}
+                generationConfig: { 
+                    responseMimeType: "application/json" 
+                }
             };
 
-            for (let i = 0; i < 3; i++) {
-                try {
-                    const response = await fetch(url, { method: 'POST', body: JSON.stringify(payload) });
-                    const data = await response.json();
-                    return JSON.parse(data.candidates[0].content.parts[0].text);
-                } catch (e) { await new Promise(r => setTimeout(r, 1000)); }
+            try {
+                const response = await fetch(url, { 
+                    method: 'POST', 
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload) 
+                });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    console.error("Gemini API Error:", error);
+                    throw new Error(error.error?.message || "API Connection error");
+                }
+
+                const data = await response.json();
+                // Парсим JSON из текстового ответа модели
+                const resultText = data.candidates[0].content.parts[0].text;
+                return JSON.parse(resultText);
+            } catch (e) { 
+                console.error("Fetch Error:", e);
+                return { score: 0, feedback: "Xəta: API ilə əlaqə qurulmadı. Konsolu yoxlayın." }; 
             }
-            return { score: 0, feedback: "Xəta baş verdi, yenidən yoxlayın." };
         }
 
         async function evaluateAnswer(id) {
@@ -99,22 +112,43 @@
             const feedbackBox = document.getElementById(`feedback-${id}`);
             const scoreLabel = document.getElementById(`score-${id}`);
 
-            if (!answer.trim()) return;
+            if (!answer.trim()) {
+                alert("Zəhmət olmasa cavabı daxil edin.");
+                return;
+            }
 
             btn.disabled = true;
             btn.innerHTML = `<span class="loading-dots">Yoxlanılır</span>`;
             
             const questionText = questions.find(q => q.id === id).text;
-            const prompt = `Soru: ${questionText}\nÖğrenci Cevabı: ${answer}\nBu cevabı bir Veb Programlama öğretmeni olarak değerlendir. Maksimum puan 6'dır. Doğru koda, mantığa ve açıklama kalitesine göre puan ver. JSON formatında 'score' (sayı) ve 'feedback' (Azerbaycan Türkçesinde kısa açıklama) döndür.`;
+            
+            // Оптимизированный промпт
+            const prompt = `Sən Veb Proqramlaşdırma müəllimisən.
+            Sual: ${questionText}
+            Tələbənin Cavabı: ${answer}
+            
+            Qiymətləndirmə qaydası: Maksimum 6 bal. Kodun doğruluğuna və izahına görə bal ver.
+            YALNIZ aşağıdakı formatda JSON qaytar (başqa mətn yazma):
+            {
+                "score": 0-6 arası rəqəm,
+                "feedback": "Azərbaycan dilində qısa və texniki rəy"
+            }`;
 
             const result = await callGemini(prompt);
 
             scores[id] = result.score;
             scoreLabel.innerText = `${result.score} / 6 Bal`;
-            scoreLabel.className = result.score >= 4 ? "bg-green-100 text-green-700 px-3 py-1 rounded-full text-sm font-bold" : "bg-red-100 text-red-700 px-3 py-1 rounded-full text-sm font-bold";
+            
+            // Цветовая индикация балла
+            if (result.score >= 4) {
+                scoreLabel.className = "bg-green-100 text-green-700 px-3 py-1 rounded-full text-sm font-bold";
+                feedbackBox.className = "mt-4 p-4 rounded-lg text-sm bg-green-50 text-green-800 border-green-200";
+            } else {
+                scoreLabel.className = "bg-red-100 text-red-700 px-3 py-1 rounded-full text-sm font-bold";
+                feedbackBox.className = "mt-4 p-4 rounded-lg text-sm bg-red-50 text-red-800 border-red-200";
+            }
             
             feedbackBox.innerText = result.feedback;
-            feedbackBox.className = `mt-4 p-4 rounded-lg text-sm ${result.score >= 4 ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-800'}`;
             feedbackBox.classList.remove('hidden');
 
             btn.disabled = false;
